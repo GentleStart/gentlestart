@@ -1702,6 +1702,91 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
   }
   function smsHref(body){var ios=/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)&&('ontouchend' in document);return 'sms:'+(ios?'&':'?')+'body='+encodeURIComponent(body)}
   S.dtx=load('gs-dtx',{on:true,time:'09:00'});
+  /* ---- reminders (push notifications) ----
+     The app works out the next week of reminders and hands them to a small reminder server
+     (push/worker.js) that sends each one on time, even when the app is closed. Preferences sync;
+     whether this particular device gets them is kept on the device only. */
+  var PUSH_URL_DEFAULT='';
+  S.nf=load('gs-notif',{on:false,plans:true,lead:15,lunch:true,lunchAt:'12:15',must:true,mustAt:'16:00',dtx:true});
+  function pushUrl(){return (load('gs-push-url','')||PUSH_URL_DEFAULT).replace(/\/+$/,'')}
+  function pushKey(){var k=load('gs-push-key','');if(!k){var a=new Uint8Array(24);crypto.getRandomValues(a);k=Array.prototype.map.call(a,function(b){return 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'.charAt(b%64)}).join('');save('gs-push-key',k)}return k}
+  function pushDev(){try{return localStorage.getItem('wpush-dev')==='1'}catch(e){return false}}
+  function pushSupport(){
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+      var ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&'ontouchend' in document);
+      var standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone;
+      return ios&&!standalone?'ios-browser':'none';
+    }
+    return 'ok';
+  }
+  function atOn(k,hm){var p=hm.split(':');var d=parseKey(k);d.setHours(+p[0],+p[1],0,0);return d.getTime()}
+  function pushItems(){
+    var out=[],now=Date.now(),nf=S.nf,lot=fxt('§P');
+    for(var n=0;n<7;n++){
+      var k=ymd(addDays(new Date(),n));
+      if(nf.plans)evsOn(k).forEach(function(ev){
+        if(ev.ex||ev.by==='p'||!ev.time)return;
+        var st=tmin(ev.time),lb=leaveBy(ev),lead=+nf.lead||15,at=atOn(k,'00:00')+(lb-lead)*60000;
+        var body=ev.travel?'Start getting ready. Leave by '+fmt(lb)+' to be there at '+fmt(st)+(ev.place?', '+ev.place:'')+'.':'At '+fmt(st)+(ev.place?', '+ev.place:'')+'. That\u2019s in '+lead+' minutes.';
+        if(at>now)out.push({at:at,title:fxt(ev.title||'Plan'),body:body,tag:'ev-'+ev.id+'-'+k});
+      });
+      if(nf.lunch&&rtnIds().indexOf('lunch')>=0&&!(n===0&&S.status.lunch==='done')){var la=atOn(k,nf.lunchAt||'12:15');if(la>now)out.push({at:la,title:creature()?'Time to forage':'Lunch?',body:creature()?'A little something to eat keeps the den running.':'A reminder to eat something, if you haven\u2019t yet.',tag:'lunch-'+k})}
+      if(n===0&&nf.must){var mu=S.tasks.filter(function(t){return !t.done&&t.h==='day'&&t.must});var ma=atOn(k,nf.mustAt||'16:00');if(mu.length&&ma>now)out.push({at:ma,title:'Still on today\u2019s list',body:mu.length===1?'Must do: '+mu[0].title:'Must do: '+mu[0].title+' and '+(mu.length-1)+' more',tag:'must-'+k})}
+      if(nf.dtx&&PROF&&PROF.partner&&S.dtx.on&&!(n===0&&load('gs-dtx-day','')===k)){var da=atOn(k,S.dtx.time||'09:00');if(da>now)out.push({at:da,title:fxt('Send today\u2019s plans to §P'),body:'One tap in the app writes it out for you.',tag:'dtx-'+k})}
+    }
+    return out.sort(function(a,b){return a.at-b.at}).slice(0,120);
+  }
+  function rtnIds(){var o=[];['morning','afternoon','evening'].forEach(function(p){o=o.concat((S.rtn.parts[p]||[]).filter(function(id){return S.rtn.hidden.indexOf(id)<0}))});return o}
+  function pushPost(path,body){var u=pushUrl();if(!u)return Promise.reject(new Error('no server'));body.key=pushKey();return fetch(u+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json()})}
+  function publishPush(){
+    if(!S.nf.on||!pushUrl()||S.tour!==null||S.pv)return;
+    var items=pushItems(),js=JSON.stringify(items);
+    if(js===publishPush.last)return;
+    clearTimeout(publishPush.t);publishPush.t=setTimeout(function(){pushPost('/schedule',{items:items}).then(function(){publishPush.last=js}).catch(function(){})},3000);
+  }
+  function b64uToBytes(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),o=new Uint8Array(b.length);for(var i=0;i<b.length;i++)o[i]=b.charCodeAt(i);return o}
+  function pushEnable(){
+    var u=pushUrl();if(!u){toast('Add the reminder server address first.');return}
+    S.nfBusy=true;keepSheet(render);
+    Notification.requestPermission().then(function(p){
+      if(p!=='granted')throw new Error(p==='denied'?'denied':'dismissed');
+      return Promise.all([navigator.serviceWorker.ready,fetch(u+'/key').then(function(r){return r.json()})]);
+    }).then(function(a){
+      var reg=a[0],vk=b64uToBytes(a[1].key);
+      return reg.pushManager.getSubscription().then(function(old){return old?old.unsubscribe():null}).then(function(){return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vk})});
+    }).then(function(sub){return pushPost('/sub',{sub:sub.toJSON()})}).then(function(){
+      try{localStorage.setItem('wpush-dev','1')}catch(e){}
+      S.nf.on=true;save('gs-notif',S.nf);publishPush.last=null;publishPush();S.nfBusy=false;keepSheet(render);toast('Reminders are on for this device.');
+    }).catch(function(e){
+      S.nfBusy=false;keepSheet(render);
+      toast(e&&e.message==='denied'?'Notifications are blocked for Withy. Turn them on in your phone\u2019s Settings, then try again.':e&&e.message==='dismissed'?'No problem. Tap again whenever you\u2019re ready.':'Couldn\u2019t reach the reminder server. Check the address and your connection.');
+    });
+  }
+  function pushDisable(){
+    navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription()}).then(function(sub){if(!sub)return;var ep=sub.endpoint;return sub.unsubscribe().then(function(){return pushPost('/unsub',{endpoint:ep}).catch(function(){})})}).catch(function(){}).then(function(){
+      try{localStorage.removeItem('wpush-dev')}catch(e){}keepSheet(render);toast('Reminders are off for this device.');
+    });
+  }
+  function notifUI(){
+    var sup=pushSupport(),nf=S.nf,dev=pushDev(),h='<div class="grp">';
+    if(sup==='ios-browser')return h+'<p class="small">On iPhone, reminders work once the app is on your Home Screen. In Safari, tap Share, then Add to Home Screen, and open it from there.</p></div>';
+    if(sup==='none')return h+'<p class="small">This browser can\u2019t show reminders. They work in the Home Screen app on iPhone, and in Chrome, Edge or Firefox.</p></div>';
+    h+='<p class="small">Gentle nudges, even when the app is closed. Pick which ones below.</p>';
+    if(!pushUrl()||S.nfEditUrl)h+='<label class="lab" for="push-url" style="margin-top:6px">Reminder server address</label><div class="add" style="margin-top:0"><input type="url" id="push-url" placeholder="https://\u2026workers.dev" value="'+esc(load('gs-push-url',''))+'"><button data-a="pushurl">Save</button></div>';
+    if(pushUrl()){
+      if(dev)h+='<div class="row"><button class="btn alt grow" data-a="pushtest">Send a test</button><button class="quiet" data-a="pushoff">Turn off here</button></div>';
+      else h+='<button class="btn" data-a="pushon"'+(S.nfBusy?' disabled':'')+'>'+(S.nfBusy?'One moment\u2026':'Turn on reminders on this device')+'</button>';
+    }
+    if(dev||nf.on){
+      var row=function(k,label,extra){return '<div class="nfrow"><button class="fpill'+(nf[k]?' on':'')+'" data-a="nftog" data-v="'+k+'" aria-pressed="'+!!nf[k]+'">'+label+'</button>'+(nf[k]&&extra?extra:'')+'</div>'};
+      h+=row('plans','Before plans',evChips('nflead',+nf.lead||15,[[10,'10 min'],[15,'15 min'],[30,'30 min']]).replace('class="chips','class="chips sm'));
+      h+='<p class="small nfnote">Counts back from when you need to leave, if the plan has travel time.</p>';
+      if(rtnIds().indexOf('lunch')>=0)h+=row('lunch',creature()?'Forage check-in':'Lunch check-in','<input class="field nftime" type="time" data-nf="lunchAt" value="'+esc(nf.lunchAt||'12:15')+'" aria-label="Lunch check-in time">');
+      h+=row('must','Must do still open','<input class="field nftime" type="time" data-nf="mustAt" value="'+esc(nf.mustAt||'16:00')+'" aria-label="Must do reminder time">');
+      if(PROF&&PROF.partner&&S.dtx.on)h+=row('dtx',fxt('Text §P my day'),'<span class="small">at '+fmt(tmin(S.dtx.time||'09:00'))+'</span>');
+    }
+    return h+'</div>';
+  }
   function dailyCard(){
     if(!(PROF&&PROF.partner)||!S.dtx.on||load('gs-dtx-day','')===ymd(new Date()))return '';
     var now=new Date(),cur=now.getHours()*60+now.getMinutes();if(cur<tmin(S.dtx.time||'09:00'))return '';
@@ -2149,6 +2234,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
       h+='<div class="grp"><div class="lab">Tabs</div><p class="small">Pick up to four to sit beside Home at the bottom of the screen.</p><div class="chips sm">';
       TABS_ALL.forEach(function(t){h+='<button data-a="tabtog" data-v="'+t[0]+'" aria-pressed="'+(ton.indexOf(t[0])>=0)+'">'+esc(t[0]==='lot'?U().lot:t[1])+'</button>'});
       h+='</div></div>';
+      h+='<div class="sethead" id="set-notif">Reminders</div>'+notifUI();
       h+='<div class="sethead" id="set-routine">Routine</div>'+routineTab();
       h+='<div class="sethead">Your data</div>';
       h+='<div class="grp"><div class="lab">Back up your data</div><p class="small">'+(signedIn()?'Your account already keeps everything synced. A backup is an extra copy: one small file with your tasks, plans, lists, log and settings, to keep somewhere safe.':'Without an account, everything lives on this device only. A backup is one small file with your tasks, plans, lists, log and settings. Keep it somewhere safe, or use it to move to a new phone.')+'</p><button class="btn" data-a="dexport">Save a backup</button></div>';
@@ -2263,6 +2349,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     if(S.tour!==null)tourApply(false);
     var _l2=document.querySelector('.lot');if(_l2)_l2.scrollTop=_st;
     try{publishLive()}catch(e){}
+    try{publishPush()}catch(e){}
     try{meadowFrames()}catch(e){}
     try{placeTree()}catch(e){}
   }
@@ -2332,6 +2419,12 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     jitmode:function(b){clearLowTmp();S.logic=b.dataset.v;save('gs-logic',S.logic);S.shift=0;S.skipPark=[];applyLook();S.hints.jitmode=1;save('gs-hints',S.hints);render();toast('Switched. You can change it any time in the menu, under Logic.')},
     startlook:function(){tourStart(true)},
     tourgo:function(){tourStart(false)},
+    pushon:function(){pushEnable()},
+    pushoff:function(){pushDisable()},
+    pushtest:function(){pushPost('/test',{}).then(function(r){toast(r&&r.sent?'Sent. It should arrive in a moment.':'The server has no device to send to. Turn reminders off and on again here.')}).catch(function(){toast('Couldn\u2019t reach the reminder server.')})},
+    pushurl:function(){var i=document.getElementById('push-url'),v=i?i.value.trim():'';if(v&&!/^https:\/\//.test(v)){toast('The address should start with https://');return}save('gs-push-url',v);S.nfEditUrl=false;keepSheet(render)},
+    nftog:function(b){var k=b.dataset.v;S.nf[k]=!S.nf[k];save('gs-notif',S.nf);keepSheet(render)},
+    nflead:function(b){S.nf.lead=+b.dataset.v;save('gs-notif',S.nf);keepSheet(render)},
     tournext:function(){tourGo(S.tour+1)},
     tourback:function(){tourGo(S.tour-1)},
     tourend:function(){tourEnd()},
@@ -2925,6 +3018,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     ['pointerup','pointercancel','scroll'].forEach(function(n){document.addEventListener(n,function(){clear()},true)});
     document.addEventListener('contextmenu',function(e){if(e.target.closest&&e.target.closest('[data-lp]'))e.preventDefault()});
   })();
+  document.addEventListener('change',function(e){var t=e.target;if(t&&t.dataset&&t.dataset.nf&&t.value){S.nf[t.dataset.nf]=t.value;save('gs-notif',S.nf);publishPush()}});
   document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.id==='stackname'){e.preventDefault();A.namestack()}});
 
   /* ---- the "Stuck?" helper: a back-and-forth chat answered by Claude ---- */

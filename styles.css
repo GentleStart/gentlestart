@@ -1081,3 +1081,9 @@ ul.rtl li .swdel{width:calc(-1 * var(--sx) - 10px)}
 .tabs button.tourtap,.tabs button.tourtab{border-radius:14px;position:relative}
 .tabs button.tourtap::after,.tabs button.tourtab::after{content:"";position:absolute;inset:-4px;border-radius:16px;border:2.5px solid var(--accent);pointer-events:none;animation:tourring 1.5s ease-out forwards}
 @keyframes tourring{0%{opacity:0;transform:scale(.9)}20%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.12)}}
+
+/* reminders settings */
+.nfrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.nfrow .chips{margin:0}
+.nftime{width:auto;min-width:120px;padding:8px 10px}
+.nfnote{margin:2px 0 0}
