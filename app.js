@@ -1526,7 +1526,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     l.forEach(function(s){h+='<button type="button" data-a="sugopt" data-k="'+kind+'" data-s="'+scope+'" data-t="'+esc(tid)+'" data-v="'+esc(s)+'">'+esc(s)+'</button>'});
     return h+'</div>';
   }
-  function selOf(scope,kind,tid){return scope==='rp'?S.rp.meds:tdOf(tid)[kind]}
+  function selOf(scope,kind,tid){return scope==='rp'?S.rp.meds:scope==='ee'?S.ee.d[kind]:tdOf(tid)[kind]}
   function sevUI(cur,act,tid){
     var h='<div class="grp"><div class="lab">How bad (optional)</div><div class="chips sm">';
     SEVS.forEach(function(v){h+='<button data-a="'+act+'" data-t="'+esc(tid||'')+'" data-v="'+v+'" aria-pressed="'+(cur===v)+'"><span class="sw" style="background:'+SEVCOL[v]+'"></span>'+v+'</button>'});
@@ -1659,7 +1659,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
       shown.slice().reverse().forEach(function(r){
         var sw=mig?(SEVCOL[r.en.sev]||'var(--c7)'):colorOf(r.en.label);
         var lines=entryLines(r.en);
-        h+='<div class="entry"><span class="sw" style="background:'+sw+'"></span><div class="e"><b>'+esc(mig?T.name:r.en.label)+'</b>';
+        h+='<div class="entry" data-a="eeopen" data-i="'+r.i+'" role="button" tabindex="0" aria-label="Edit this entry"><span class="sw" style="background:'+sw+'"></span><div class="e"><b>'+esc(mig?T.name:r.en.label)+'</b>';
         lines.forEach(function(l){h+='<span class="small">'+esc(l)+'</span>'});
         h+='<span class="small">'+esc(r.en.when)+'</span></div><button class="x" aria-label="Delete entry" data-a="dellog" data-i="'+r.i+'">&times;</button></div>';
       });
@@ -2147,6 +2147,14 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
   }
   function newRe(){return {id:null,t:'',rep:'w',days:[],dom:1,part:'afternoon',as:'step',time:'',dur:60,err:''}}
   function syncRe(){var R=S.re;if(!R)return;var t=document.getElementById('re-t'),d=document.getElementById('re-dom');var tm=document.getElementById('re-time');if(tm)R.time=tm.value;if(t)R.t=t.value;if(d)R.dom=Math.max(1,Math.min(31,parseInt(d.value,10)||1))}
+  function eeSheet(){
+    var E=S.ee;if(!E)return '';var en=S.log[E.i];if(!en){S.ee=null;return ''}
+    var tid=entTrk(en),T=tid&&trkById(tid),h='<div class="backdrop" data-a="eebg"><div class="sheet" role="dialog" aria-modal="true" aria-label="Edit entry"><div class="between"><h2 style="font-size:24px">'+esc(T?T.name:en.label)+'</h2><button class="x" data-a="eeclose" aria-label="Close">&times;</button></div>';
+    h+='<div class="grp"><div class="lab">When</div><div class="row"><input class="field grow" type="date" id="ee-date" value="'+esc(E.date)+'" aria-label="Date"><input class="field grow" type="time" id="ee-time" value="'+esc(E.time)+'" aria-label="Time (optional)"></div></div>';
+    if(T)h+=sevUI(E.d.sev,'eesev',tid)+pickUI('symp','ee',E.d.symp,tid)+pickUI('trig','ee',E.d.trig,tid)+pickUI('meds','ee',E.d.meds,tid);
+    h+='<button class="btn" data-a="eesave">Save</button><button class="quiet" style="text-align:center" data-a="eedel">Delete this entry</button></div></div>';
+    return h;
+  }
   function itSheet(){
     var E=S.itE;if(!E)return '';var L=S.lists[E.l],it=L&&L.items[E.i];if(!it){S.itE=null;return ''}
     return '<div class="backdrop mid" data-a="itbg"><div class="sheet" role="dialog" aria-modal="true" aria-label="Edit item"><h2 style="font-size:22px;text-align:center">Edit item</h2><p class="small" style="text-align:center;margin:0">In '+esc(L.name)+'</p><input class="field" type="text" id="it-name" maxlength="120" value="'+esc(itTxt(it))+'" aria-label="Item"><button class="btn" data-a="itsave">Save</button>'
@@ -2344,7 +2352,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     render.lastHero=_hk;
     var _l=document.querySelector('.lot'),_st=_l?_l.scrollTop:0;
     var _sc={};document.querySelectorAll('#sheetRoot .sheet[aria-label]').forEach(function(s){_sc[s.getAttribute('aria-label')]=s.scrollTop});
-    document.getElementById('sheetRoot').innerHTML=fx(roughSheet()+startSheet()+setupSheet()+menuSheet()+rtSheet()+evSheet()+skipSheet()+forgotSheet()+catSheet()+seSheet()+itSheet()+reSheet()+nameSheet()+tkSheet()+lotSheet()+plSheet()+fab()+tourCard()+welcomeSheet());
+    document.getElementById('sheetRoot').innerHTML=fx(roughSheet()+startSheet()+setupSheet()+menuSheet()+rtSheet()+evSheet()+skipSheet()+forgotSheet()+catSheet()+seSheet()+itSheet()+eeSheet()+reSheet()+nameSheet()+tkSheet()+lotSheet()+plSheet()+fab()+tourCard()+welcomeSheet());
     document.querySelectorAll('#sheetRoot .sheet[aria-label]').forEach(function(s){var k=s.getAttribute('aria-label');if(_sc[k])s.scrollTop=_sc[k]});
     if(S.tour!==null)tourApply(false);
     var _l2=document.querySelector('.lot');if(_l2)_l2.scrollTop=_st;
@@ -2821,6 +2829,23 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
     day:function(b){keepAll(function(){S.day=S.day===b.dataset.k?null:b.dataset.k;render()})},
     clearday:function(){S.day=null;render()},
     tog:function(b){S.hide[b.dataset.v]=!S.hide[b.dataset.v];render()},
+    eeopen:function(b){
+      var i=+b.dataset.i,en=S.log[i];if(!en)return;var t=entryDate(en),hasT=/\d:\d\d/.test(en.when||'');
+      S.ee={i:i,d:{sev:en.sev||null,meds:(en.meds||[]).slice(),trig:(en.trig||[]).slice(),symp:(en.symp||[]).slice()},date:ymd(t),time:hasT?pad(t.getHours())+':'+pad(t.getMinutes()):''};render();
+    },
+    eesev:function(b){keepAll(function(){S.ee.d.sev=S.ee.d.sev===b.dataset.v?null:b.dataset.v;render()})},
+    eeclose:function(){S.ee=null;keepOpen()},
+    eebg:function(b,e){if(e.target===b){S.ee=null;keepOpen()}},
+    eedel:function(){var E=S.ee;if(!E)return;S.log.splice(E.i,1);save('gs-log',S.log);S.ee=null;keepOpen();toast('Entry deleted.')},
+    eesave:function(){
+      var E=S.ee;if(!E)return;var en=S.log[E.i];if(!en)return;
+      var dv=(document.getElementById('ee-date')||{}).value||E.date,tv=(document.getElementById('ee-time')||{}).value||'';
+      var p=dv.split('-'),q=tv?tv.split(':'):[12,0],d=new Date(+p[0],+p[1]-1,+p[2],+q[0],+q[1],0);
+      if(isNaN(d.getTime())){toast('Pick a date.');return}
+      en.ts=d.toISOString();var o={month:'short',day:'numeric'};en.when=d.toLocaleDateString(undefined,o)+(tv?', '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):'');
+      if(entTrk(en)){if(E.d.sev)en.sev=E.d.sev;else delete en.sev;['meds','trig','symp'].forEach(function(k){if(E.d[k].length)en[k]=E.d[k].slice();else delete en[k]})}
+      save('gs-log',S.log);S.ee=null;keepOpen();toast('Saved.');
+    },
     dellog:function(b){S.log.splice(+b.dataset.i,1);save('gs-log',S.log);render()},
     prevmo:function(){S.mo-=1;S.day=null;render()},
     nextmo:function(){if(S.mo<0){S.mo+=1;S.day=null;render()}},
@@ -3136,7 +3161,7 @@ var SUGG={meds:['Rescue med','OTC painkiller']};
   document.addEventListener('submit',function(e){if(e.target&&e.target.id==='chatform'){e.preventDefault();var i=document.getElementById('chatin');if(i)chatSend(i.value)}});
 
   /* ---- swipe a sheet down to close it ---- */
-  var SW=null,CLOSERS={mbg:'mclose',rbg:'rcancel',evbg:'evclose',nbg:'ncancel',sqbg:'sqno',cebg:'cecancel',fgbg:'fgbg',cbg:'cclose',tkbg:'tkclose',plbg:'plclose',rtbg:'rtclose'};
+  var SW=null,CLOSERS={eebg:'eeclose',mbg:'mclose',rbg:'rcancel',evbg:'evclose',nbg:'ncancel',sqbg:'sqno',cebg:'cecancel',fgbg:'fgbg',cbg:'cclose',tkbg:'tkclose',plbg:'plclose',rtbg:'rtclose'};
   document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.id==='tk-step'){e.preventDefault();A.tkstepadd()}});
   document.addEventListener('touchstart',function(e){
     if(D||!e.touches||e.touches.length!==1)return;

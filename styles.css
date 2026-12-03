@@ -1087,3 +1087,6 @@ ul.rtl li .swdel{width:calc(-1 * var(--sx) - 10px)}
 .nfrow .chips{margin:0}
 .nftime{width:auto;min-width:120px;padding:8px 10px}
 .nfnote{margin:2px 0 0}
+
+.entry[data-a=eeopen]{cursor:pointer}
+.entry[data-a=eeopen]:active{filter:brightness(.97)}
